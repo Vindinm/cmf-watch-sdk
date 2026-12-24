@@ -16,11 +16,6 @@ CHARS = "".join(sorted(set(
     + [chr(c) for c in range(0x0410, 0x0450)]
     + ["Ё", "ё", "№", "—", "–", "«", "»", "°", "±", "·", "×", "’", "“", "”", "…", "•", "\u00A0"]
 )))
-    [chr(c) for c in range(0x20, 0x7F)]
-    + [chr(c) for c in range(0xA0, 0x100)]
-    + [chr(c) for c in range(0x0410, 0x0450)]
-    + ["Ё", "ё", "№", "—", "–", "’", "“", "”", "…", "•"]
-)))
 # the cap top sits this many px below the y the caller gives (the old 16-px cells put caps at y + 2)
 CAP_AT = 2
 
