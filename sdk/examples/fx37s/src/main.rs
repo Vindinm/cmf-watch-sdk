@@ -7,7 +7,7 @@ fn main() {}
 mod app {
     use cmf_wp2_app::{Api, BUTTON, CROWN, PAUSE, RESUME, TOUCH_DOWN};
     use cmf_wp2_ui::color::{rgb565, BLACK, Rgb, WHITE};
-    use cmf_wp2_ui::draw::{arc, disc, rrect};
+    use cmf_wp2_ui::draw::{arc, disc, line, ring, rrect};
     use cmf_wp2_ui::font::centre;
     use cmf_wp2_ui::haptic::{self, Motor};
     use cmf_wp2_ui::text::{big, big_width};
@@ -28,6 +28,15 @@ mod app {
     const BLUE: Rgb = Rgb(0x3B, 0x9E, 0xFF);
     const GREEN: Rgb = Rgb(0x25, 0xD3, 0x66);
     const AMBER: Rgb = Rgb(0xF5, 0xB8, 0x18);
+
+    // Палитра чёрной FX37s (графитовый металлик + хром, чтобы читалась на чёрном AMOLED)
+    const CAR_BODY: Rgb = Rgb(0x1E, 0x20, 0x26);
+    const CAR_DARK: Rgb = Rgb(0x12, 0x14, 0x18);
+    const CAR_GLASS: Rgb = Rgb(0x0A, 0x0C, 0x10);
+    const CAR_CHROME: Rgb = Rgb(0x9A, 0xA2, 0xB0);
+    const CAR_RIM: Rgb = Rgb(0xB8, 0xC0, 0xCC);
+    const CAR_XENON: Rgb = Rgb(0xD8, 0xEC, 0xFF);
+    const CAR_TAIL: Rgb = Rgb(0xE8, 0x22, 0x2A);
 
     const PRESETS: [u32; 4] = [1_000, 5_000, 10_000, 50_000];
     const PRESET_LABELS: [&str; 4] = ["1к", "5к", "10к", "50к"];
@@ -101,6 +110,62 @@ mod app {
         }
     }
 
+    /// Профиль чёрной Infiniti FX37s (смотрит вправо), центр по X = cx, нижняя кромка колёс = base_y.
+    fn draw_fx37s(s: &mut Dot, cx: i32, base_y: i32) {
+        let x0 = cx - 86;
+        let y0 = base_y - 54;
+
+        // Тень / линия дороги под машиной
+        Surface::rect(s, x0 + 8, base_y, 156, 2, rgb565(0x28, 0x2C, 0x34));
+
+        // Нижняя часть кузова (длинный капот справа, мощная корма слева)
+        rrect(s, x0, y0 + 22, 172, 24, 9, CAR_BODY, BLACK);
+        // Скруглённый капот и передний бампер
+        rrect(s, x0 + 114, y0 + 20, 58, 22, 8, CAR_BODY, BLACK);
+        // Купеобразная крыша (силуэт FX37s)
+        rrect(s, x0 + 22, y0 + 4, 88, 24, 12, CAR_BODY, BLACK);
+        // Задняя стойка
+        line(s, x0 + 26, y0 + 8, x0 + 8, y0 + 24, 7, CAR_BODY, BLACK);
+        // Лобовое стекло (наклон)
+        line(s, x0 + 104, y0 + 7, x0 + 124, y0 + 22, 7, CAR_BODY, BLACK);
+
+        // Остекление (тонировка)
+        rrect(s, x0 + 30, y0 + 8, 76, 14, 6, CAR_GLASS, CAR_BODY);
+        // Средняя стойка между окнами
+        Surface::rect(s, x0 + 68, y0 + 8, 4, 14, CAR_BODY.rgb565());
+
+        // Хромированная окантовка крыши и подоконная линия (чтобы чёрный кузов чётко выделялся)
+        line(s, x0 + 24, y0 + 6, x0 + 104, y0 + 5, 2, CAR_CHROME, BLACK);
+        line(s, x0 + 104, y0 + 5, x0 + 125, y0 + 20, 2, CAR_CHROME, BLACK);
+        line(s, x0 + 24, y0 + 6, x0 + 6, y0 + 22, 2, CAR_CHROME, BLACK);
+        Surface::rect(s, x0 + 24, y0 + 22, 98, 2, CAR_CHROME.rgb565());
+        // Блик на капоте
+        line(s, x0 + 124, y0 + 21, x0 + 166, y0 + 24, 2, Rgb(0x52, 0x58, 0x66), CAR_BODY);
+
+        // Фирменная «жабра» FX37s на переднем крыле
+        rrect(s, x0 + 104, y0 + 28, 10, 6, 2, CAR_DARK, CAR_BODY);
+        Surface::rect(s, x0 + 105, y0 + 30, 8, 1, CAR_CHROME.rgb565());
+
+        // Передняя ксеноновая фара (справа) и задний красный фонарь (слева)
+        rrect(s, x0 + 158, y0 + 25, 13, 6, 3, CAR_XENON, CAR_BODY);
+        rrect(s, x0 + 2, y0 + 24, 12, 6, 3, CAR_TAIL, CAR_BODY);
+
+        // Колёсные арки и 21" диски
+        for wx in [x0 + 34, x0 + 136] {
+            let wy = base_y - 14;
+            // Вырез арки
+            disc(s, wx, wy, 18, BLACK, CAR_BODY);
+            // Резина
+            disc(s, wx, wy, 15, CAR_DARK, BLACK);
+            // Серебристый диск
+            ring(s, wx, wy, 7, 11, CAR_RIM, CAR_DARK);
+            // Центральный колпачок и спицы
+            disc(s, wx, wy, 4, CAR_CHROME, CAR_DARK);
+            Surface::rect(s, wx - 9, wy - 1, 18, 2, CAR_RIM.rgb565());
+            Surface::rect(s, wx - 1, wy - 9, 2, 18, CAR_RIM.rgb565());
+        }
+    }
+
     #[derive(Clone, Copy, PartialEq)]
     enum Screen {
         Main,
@@ -163,14 +228,17 @@ mod app {
             let accent = self.accent();
 
             arc(s, C, C, 204, 220, 49152, sweep, accent, Some(TRACK), BLACK);
-            centre(s, C, 84, "FX37S", accent.rgb565());
+            centre(s, C, 58, "FX37S", accent.rgb565());
+
+            // Чёрная Infiniti FX37s (вид сбоку)
+            draw_fx37s(s, C, 150);
 
             let mut big_b = Buf::<16>::new();
             big_b.push_k(self.saved, "k");
             let big_s = big_b.as_str();
             let scale = if big_s.len() > 6 { 4 } else { 5 };
             let bw = big_width(big_s, scale);
-            big(s, C - bw / 2, 152, big_s, scale, W);
+            big(s, C - bw / 2, 174, big_s, scale, W);
 
             let pct10 = (saved_h * 1000 + goal_h / 2) / goal_h;
             let mut sub = Buf::<40>::new();
@@ -179,7 +247,7 @@ mod app {
             sub.push_u32(pct10 % 10);
             sub.push_str("%  из ");
             sub.push_k(self.goal, "к");
-            centre(s, C, 218, sub.as_str(), SOFT);
+            centre(s, C, 228, sub.as_str(), SOFT);
 
             let mut rem = Buf::<40>::new();
             if self.saved >= self.goal {
@@ -188,7 +256,7 @@ mod app {
                 rem.push_str("Осталось ");
                 rem.push_k(self.goal - self.saved, "к");
             }
-            centre(s, C, 248, rem.as_str(), GREY);
+            centre(s, C, 256, rem.as_str(), GREY);
 
             // Кнопки - и +
             let (lx, rx, by) = (C - 64, C + 64, 336);
