@@ -201,6 +201,40 @@ mod app {
         }
     }
 
+    struct Scene {
+        prims: [Prim; 96],
+        n: usize,
+    }
+
+    impl Scene {
+        fn new() -> Self {
+            Self { prims: [Prim::Wheel { x: 0, y: 0, z: 0 }; 96], n: 0 }
+        }
+
+        fn quad(&mut self, a: (i32, i32, i32), b: (i32, i32, i32), c: (i32, i32, i32), d: (i32, i32, i32), col: u16, edge: Option<Rgb>, z_bias: i32) {
+            if self.n < self.prims.len() {
+                let z = (a.2 + b.2 + c.2 + d.2) / 4 + z_bias;
+                self.prims[self.n] = Prim::Quad { p: [(a.0, a.1), (b.0, b.1), (c.0, c.1), (d.0, d.1)], col, edge, z };
+                self.n += 1;
+            }
+        }
+
+        fn line(&mut self, a: (i32, i32, i32), b: (i32, i32, i32), col: Rgb, w: i32, z_bias: i32) {
+            if self.n < self.prims.len() {
+                let z = (a.2 + b.2) / 2 + z_bias;
+                self.prims[self.n] = Prim::Line { a: (a.0, a.1), b: (b.0, b.1), col, w, z };
+                self.n += 1;
+            }
+        }
+
+        fn wheel(&mut self, p: (i32, i32, i32), z_bias: i32) {
+            if self.n < self.prims.len() {
+                self.prims[self.n] = Prim::Wheel { x: p.0, y: p.1, z: p.2 + z_bias };
+                self.n += 1;
+            }
+        }
+    }
+
     /// Сплошная 3D Infiniti FX37s на вращающемся стенде.
     fn draw_turntable_fx37s(s: &mut Dot, cx: i32, base_y: i32, angle: u8, accent: Rgb) {
         let sa = sin_fp(angle);
@@ -219,33 +253,16 @@ mod app {
             prev = cur;
         }
 
-        let mut prims: [Prim; 96] = [Prim::Wheel { x: 0, y: 0, z: 0 }; 96];
-        let mut n = 0usize;
-
-        let mut push_quad = |a: (i32, i32, i32), b: (i32, i32, i32), c: (i32, i32, i32), d: (i32, i32, i32), col: u16, edge: Option<Rgb>, z_bias: i32| {
-            if n < prims.len() {
-                let z = (a.2 + b.2 + c.2 + d.2) / 4 + z_bias;
-                prims[n] = Prim::Quad { p: [(a.0, a.1), (b.0, b.1), (c.0, c.1), (d.0, d.1)], col, edge, z };
-                n += 1;
-            }
-        };
-
-        let mut push_line = |a: (i32, i32, i32), b: (i32, i32, i32), col: Rgb, w: i32, z_bias: i32| {
-            if n < prims.len() {
-                let z = (a.2 + b.2) / 2 + z_bias;
-                prims[n] = Prim::Line { a: (a.0, a.1), b: (b.0, b.1), col, w, z };
-                n += 1;
-            }
-        };
+        let mut sc = Scene::new();
 
         // 2. Нижний корпус FX37s (6 сечений от кормы к носу: x, y_low, w_low, y_mid, w_mid)
         const BODY: [(i32, i32, i32, i32, i32); 6] = [
-            (-68, 13, 24, 27, 26), // задний бампер
-            (-58, 10, 29, 30, 31), // задние фонари / крыло
-            (-26, 10, 31, 31, 32), // задняя дверь / мощные арки
-            (18,  10, 31, 31, 32), // передняя дверь / стойка
-            (54,  11, 29, 28, 30), // передние крылья / фары
-            (72,  12, 23, 24, 24), // нос / решётка
+            (-68, 13, 24, 27, 26),
+            (-58, 10, 29, 30, 31),
+            (-26, 10, 31, 31, 32),
+            (18,  10, 31, 31, 32),
+            (54,  11, 29, 28, 30),
+            (72,  12, 23, 24, 24),
         ];
 
         let mut bl = [(0, 0, 0); 6];
@@ -260,22 +277,18 @@ mod app {
             mr[i] = proj(x, ym,  wm, sa, ca, cx, base_y);
         }
 
-        // Боковины кузова (левая и правая) + капот / верхняя кромка
         for i in 0..5 {
             let side_l = shade(BODY_MID, (ml[i].2 + ml[i + 1].2) / 8);
             let side_r = shade(BODY_MID, (mr[i].2 + mr[i + 1].2) / 8);
-            push_quad(bl[i], bl[i + 1], ml[i + 1], ml[i], side_l, None, 0);
-            push_quad(br[i], br[i + 1], mr[i + 1], mr[i], side_r, None, 0);
-            // Верхняя плоскость (капот и плечевая линия)
+            sc.quad(bl[i], bl[i + 1], ml[i + 1], ml[i], side_l, None, 0);
+            sc.quad(br[i], br[i + 1], mr[i + 1], mr[i], side_r, None, 0);
             let top_c = shade(BODY_TOP, if i >= 3 { 12 } else { 4 });
-            push_quad(ml[i], ml[i + 1], mr[i + 1], mr[i], top_c, None, 1);
+            sc.quad(ml[i], ml[i + 1], mr[i + 1], mr[i], top_c, None, 1);
         }
-        // Задняя и передняя панели
-        push_quad(bl[0], br[0], mr[0], ml[0], shade(BODY_DARK, 8), None, 0);
-        push_quad(bl[5], br[5], mr[5], ml[5], shade(BODY_DARK, 12), None, 0);
+        sc.quad(bl[0], br[0], mr[0], ml[0], shade(BODY_DARK, 8), None, 0);
+        sc.quad(bl[5], br[5], mr[5], ml[5], shade(BODY_DARK, 12), None, 0);
 
-        // 3. Купеобразная кабина FX37s (смещена назад, длинный капот спереди)
-        // [0] низ заднего стекла, [1] задний край крыши, [2] пик крыши, [3] верх лобового, [4] низ лобового
+        // 3. Купеобразная кабина FX37s
         const CAB: [(i32, i32, i32); 5] = [
             (-56, 30, 27),
             (-34, 44, 21),
@@ -291,84 +304,74 @@ mod app {
             cr[i] = proj(x, y,  w, sa, ca, cx, base_y);
         }
 
-        // Лобовое стекло, крыша, заднее стекло
-        push_quad(cl[3], cl[4], cr[4], cr[3], shade(GLASS_COL, 10), Some(CHROME), 3);
-        push_quad(cl[1], cl[2], cr[2], cr[1], shade(BODY_TOP, 16), None, 3);
-        push_quad(cl[2], cl[3], cr[3], cr[2], shade(BODY_TOP, 18), None, 3);
-        push_quad(cl[0], cl[1], cr[1], cr[0], shade(GLASS_COL, 6), Some(CHROME), 3);
+        sc.quad(cl[3], cl[4], cr[4], cr[3], shade(GLASS_COL, 10), Some(CHROME), 3);
+        sc.quad(cl[1], cl[2], cr[2], cr[1], shade(BODY_TOP, 16), None, 3);
+        sc.quad(cl[2], cl[3], cr[3], cr[2], shade(BODY_TOP, 18), None, 3);
+        sc.quad(cl[0], cl[1], cr[1], cr[0], shade(GLASS_COL, 6), Some(CHROME), 3);
 
-        // Боковые стёкла (фирменная дуга FX37s с хромированной окантовкой)
         let mid_l = proj(-10, 31, -29, sa, ca, cx, base_y);
         let mid_r = proj(-10, 31,  29, sa, ca, cx, base_y);
-        push_quad(cl[0], mid_l, cl[2], cl[1], shade(GLASS_COL, 8), Some(CHROME), 2);
-        push_quad(mid_l, cl[4], cl[3], cl[2], shade(GLASS_COL, 12), Some(CHROME), 2);
-        push_quad(cr[0], mid_r, cr[2], cr[1], shade(GLASS_COL, 8), Some(CHROME), 2);
-        push_quad(mid_r, cr[4], cr[3], cr[2], shade(GLASS_COL, 12), Some(CHROME), 2);
+        sc.quad(cl[0], mid_l, cl[2], cl[1], shade(GLASS_COL, 8), Some(CHROME), 2);
+        sc.quad(mid_l, cl[4], cl[3], cl[2], shade(GLASS_COL, 12), Some(CHROME), 2);
+        sc.quad(cr[0], mid_r, cr[2], cr[1], shade(GLASS_COL, 8), Some(CHROME), 2);
+        sc.quad(mid_r, cr[4], cr[3], cr[2], shade(GLASS_COL, 12), Some(CHROME), 2);
 
-        // Серебристые рейлинги на крыше (как на фото)
+        // Серебристые рейлинги на крыше
         for sign in [-1, 1] {
             let r0 = proj(-34, 46, sign * 19, sa, ca, cx, base_y);
             let r1 = proj(-10, 48, sign * 19, sa, ca, cx, base_y);
             let r2 = proj(10,  46, sign * 19, sa, ca, cx, base_y);
-            push_line(r0, r1, RAIL_COL, 2, 6);
-            push_line(r1, r2, RAIL_COL, 2, 6);
+            sc.line(r0, r1, RAIL_COL, 2, 6);
+            sc.line(r1, r2, RAIL_COL, 2, 6);
         }
 
-        // 4. Фирменная решётка радиатора Infiniti + эмблема + фары + ПТФ
+        // 4. Решётка радиатора Infiniti + эмблема + фары + ПТФ
         let gl0 = proj(73, 15, -14, sa, ca, cx, base_y);
         let gr0 = proj(73, 15,  14, sa, ca, cx, base_y);
         let gr1 = proj(73, 23,  15, sa, ca, cx, base_y);
         let gl1 = proj(73, 23, -15, sa, ca, cx, base_y);
-        push_quad(gl0, gr0, gr1, gl1, GRILLE_COL.rgb565(), Some(CHROME), 5);
-        // Хромированная полоса и эмблема в центре решётки
+        sc.quad(gl0, gr0, gr1, gl1, GRILLE_COL.rgb565(), Some(CHROME), 5);
         let em_l = proj(74, 19, -5, sa, ca, cx, base_y);
         let em_r = proj(74, 19,  5, sa, ca, cx, base_y);
-        push_line(em_l, em_r, WHITE, 2, 7);
+        sc.line(em_l, em_r, WHITE, 2, 7);
 
-        // Хищные ксеноновые фары (заходят на крылья) + ПТФ
         for sign in [-1, 1] {
             let hl_in = proj(71, 22, sign * 16, sa, ca, cx, base_y);
             let hl_out = proj(58, 25, sign * 29, sa, ca, cx, base_y);
-            push_line(hl_in, hl_out, XENON, 4, 6);
+            sc.line(hl_in, hl_out, XENON, 4, 6);
             let fog = proj(72, 14, sign * 20, sa, ca, cx, base_y);
-            push_line(fog, (fog.0 + 1, fog.1, fog.2), FOG_COL, 3, 6);
-            // Боковая «жабра» на переднем крыле
+            sc.line(fog, (fog.0 + 1, fog.1, fog.2), FOG_COL, 3, 6);
             let g0 = proj(30, 17, sign * 33, sa, ca, cx, base_y);
             let g1 = proj(30, 24, sign * 33, sa, ca, cx, base_y);
-            push_line(g0, g1, CHROME, 2, 4);
+            sc.line(g0, g1, CHROME, 2, 4);
         }
 
-        // 5. Задние красные LED-фонари (огибают углы кормы, как на фото)
+        // 5. Задние красные LED-фонари и хромированная планка багажника
         for sign in [-1, 1] {
             let tl_in = proj(-68, 25, sign * 12, sa, ca, cx, base_y);
             let tl_out = proj(-60, 27, sign * 30, sa, ca, cx, base_y);
-            push_line(tl_in, tl_out, TAIL_COL, 4, 6);
+            sc.line(tl_in, tl_out, TAIL_COL, 4, 6);
         }
-        // Хромированная планка багажника
         let tr_l = proj(-69, 23, -10, sa, ca, cx, base_y);
         let tr_r = proj(-69, 23,  10, sa, ca, cx, base_y);
-        push_line(tr_l, tr_r, CHROME, 2, 6);
+        sc.line(tr_l, tr_r, CHROME, 2, 6);
 
         // 6. Четыре 21" колеса
         for &(wx, wy, wz) in &[(-42, 12, -30), (-42, 12, 30), (42, 12, -30), (42, 12, 30)] {
-            if n < prims.len() {
-                let p = proj(wx, wy, wz, sa, ca, cx, base_y);
-                prims[n] = Prim::Wheel { x: p.0, y: p.1, z: p.2 + 4 };
-                n += 1;
-            }
+            sc.wheel(proj(wx, wy, wz, sa, ca, cx, base_y), 4);
         }
 
         // Сортировка по глубине (дальние -> ближние)
-        for i in 1..n {
+        for i in 1..sc.n {
             let mut j = i;
-            while j > 0 && prims[j].z() < prims[j - 1].z() {
-                prims.swap(j, j - 1);
+            while j > 0 && sc.prims[j].z() < sc.prims[j - 1].z() {
+                sc.prims.swap(j, j - 1);
                 j -= 1;
             }
         }
 
-        // Отрисовка всех примитивов
-        for p in &prims[..n] {
+        // Отрисовка
+        for p in &sc.prims[..sc.n] {
             match *p {
                 Prim::Quad { p: q, col, edge, .. } => {
                     fill_quad(s, q[0], q[1], q[2], q[3], col);
