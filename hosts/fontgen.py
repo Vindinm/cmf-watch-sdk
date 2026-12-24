@@ -13,6 +13,10 @@ from PIL import Image, ImageDraw, ImageFont
 OUT = pathlib.Path(__file__).resolve().parents[1] / "sdk/cmf-wp2-ui/src/inter.rs"
 CHARS = "".join(sorted(set(
     [chr(c) for c in range(0x20, 0x7F)]
+    + [chr(c) for c in range(0x0410, 0x0450)]
+    + ["Ё", "ё", "№", "—", "–", "«", "»", "°", "±", "·", "×", "’", "“", "”", "…", "•", "\u00A0"]
+)))
+    [chr(c) for c in range(0x20, 0x7F)]
     + [chr(c) for c in range(0xA0, 0x100)]
     + [chr(c) for c in range(0x0410, 0x0450)]
     + ["Ё", "ё", "№", "—", "–", "’", "“", "”", "…", "•"]
