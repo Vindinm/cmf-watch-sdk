@@ -334,7 +334,7 @@ enum Screen {
 
 #[derive(Clone, Copy, PartialEq)]
 enum K {
-    Ch(u8),
+    Ch(char),
     Shift,
     Del,
     Sym,
@@ -344,6 +344,15 @@ enum K {
     Emoji,
     /// to the rotary keyboard
     Dial,
+}
+
+fn upper_ch(c: char) -> char {
+    match c {
+        'a'..='z' => c.to_ascii_uppercase(),
+        'а'..='я' => char::from_u32(c as u32 - 0x20).unwrap_or(c),
+        'ё' => 'Ё',
+        _ => c,
+    }
 }
 
 /// The emoji page: EM_COLS × EM_ROWS cells of EM_CELL px from EM_TOP, the keys row below.
@@ -363,36 +372,50 @@ fn each_emoji_key(mut f: impl FnMut(K, i32, i32, i32)) {
     }
 }
 
-/// One keyboard row: up to 10 keys `(key, width)`, centred.
+/// One keyboard row: up to 12 keys `(key, width)`, centred.
 struct Row {
-    keys: [(K, i32); 10],
+    keys: [(K, i32); 12],
     n: usize,
 }
 
-fn chars_row(s: &[u8], w: i32) -> Row {
-    let mut keys = [(K::Space, 0); 10];
-    for (i, &c) in s.iter().enumerate() {
-        keys[i] = (K::Ch(c), w);
+fn chars_row(s: &str, w: i32) -> Row {
+    let mut keys = [(K::Space, 0); 12];
+    let mut n = 0;
+    for c in s.chars() {
+        if n < keys.len() {
+            keys[n] = (K::Ch(c), w);
+            n += 1;
+        }
     }
-    Row { keys, n: s.len() }
+    Row { keys, n }
 }
 
-fn row(r: usize, sym: bool) -> Row {
+fn row(r: usize, sym: u8) -> Row {
     match (r, sym) {
-        (0, false) => chars_row(b"qwertyuiop", 44),
-        (1, false) => chars_row(b"asdfghjkl", 44),
-        (0, true) => chars_row(b"1234567890", 44),
-        (1, true) => chars_row(b"@#&-+()/'", 44),
+        (0, 0) => chars_row("qwertyuiop", 44),
+        (1, 0) => chars_row("asdfghjkl", 44),
+        (0, 1) => chars_row("йцукенгшщзхъ", 36),
+        (1, 1) => chars_row("фывапролджэ", 38),
+        (0, _) => chars_row("1234567890", 44),
+        (1, _) => chars_row("@#&-+()/'", 44),
+        (2, 1) => {
+            let mut row = chars_row("ячсмитьбю", 34);
+            row.keys.copy_within(0..9, 1);
+            row.keys[0] = (K::Shift, 38);
+            row.keys[10] = (K::Del, 38);
+            row.n = 11;
+            row
+        }
         (2, _) => {
-            let mut row = chars_row(if sym { b"\"*:;!?," } else { b"zxcvbnm" }, 42);
+            let mut row = chars_row(if sym == 2 { "\"*:;!?," } else { "zxcvbnm" }, 42);
             row.keys.copy_within(0..7, 1);
-            row.keys[0] = (if sym { K::Ch(b'.') } else { K::Shift }, 46);
+            row.keys[0] = (if sym == 2 { K::Ch('.') } else { K::Shift }, 46);
             row.keys[8] = (K::Del, 46);
             row.n = 9;
             row
         }
         _ => {
-            let mut row = chars_row(b"", 0);
+            let mut row = chars_row("", 0);
             if emoji::all().is_empty() {
                 row.keys[0] = (K::Sym, 58);
                 row.keys[1] = (K::Dial, 54);
@@ -413,7 +436,7 @@ fn row(r: usize, sym: bool) -> Row {
 }
 
 /// Every key with its rect, for drawing and for hit tests.
-fn each_key(sym: bool, mut f: impl FnMut(K, i32, i32, i32)) {
+fn each_key(sym: u8, mut f: impl FnMut(K, i32, i32, i32)) {
     for (r, &y) in ROW_Y.iter().enumerate() {
         let row = row(r, sym);
         let total: i32 = row.keys[..row.n].iter().map(|k| k.1).sum();
@@ -434,7 +457,7 @@ struct Ui {
     quick_scroll: i32,
     typed: [u8; TYPED_MAX],
     n_typed: usize,
-    sym: bool,
+    sym: u8,
     shift: bool,
     /// a key drawn pressed, to draw plain again at this time
     flash: Option<(K, u32)>,
@@ -538,7 +561,7 @@ fn main(api: &'static Api) -> i32 {
         quick_scroll: 0,
         typed: [0; TYPED_MAX],
         n_typed: 0,
-        sym: false,
+        sym: 0,
         em_page: 0,
         dict: Dictate::new(),
         voice_from: Screen::Qwerty,
@@ -1373,7 +1396,9 @@ impl Ui {
             Screen::Emoji => self.flash = None,
             Screen::Voice => {}
             Screen::Qwerty | Screen::Dial => {
-                self.sym = false;
+                if self.sym == 2 {
+                    self.sym = 0;
+                }
                 self.shift = self.n_typed == 0;
                 self.flash = None;
                 self.dial.shift = self.shift;
@@ -2021,13 +2046,16 @@ impl Ui {
             let mut b = [0u8; 4];
             let label: &str = match k {
                 K::Ch(c) => {
-                    let c = if shift && !sym { c.to_ascii_uppercase() } else { c };
-                    (c as char).encode_utf8(&mut b)
+                    let c = if shift && sym != 2 { upper_ch(c) } else { c };
+                    c.encode_utf8(&mut b)
                 }
                 K::Shift => "^",
                 K::Del => "<",
-                K::Sym if sym => "abc",
-                K::Sym => "?12",
+                K::Sym => match sym {
+                    0 => "RU",
+                    1 => "?12",
+                    _ => "abc",
+                },
                 K::Space => "space",
                 K::Send => ">",
                 K::Emoji if self.screen == Screen::Emoji => "abc",
@@ -2081,9 +2109,8 @@ impl Ui {
                 self.em_page = 0;
                 return self.go(Screen::Emoji);
             }
-
             K::Sym => {
-                self.sym = !self.sym;
+                self.sym = (self.sym + 1) % 3;
                 return self.draw();
             }
             K::Shift => {
@@ -2123,16 +2150,20 @@ impl Ui {
                 self.n_typed = t.char_indices().last().map_or(0, |(i, _)| i);
                 self.shift = self.n_typed == 0;
             }
-            K::Space | K::Ch(_) if self.n_typed < TYPED_MAX => {
-                let c = match k {
-                    K::Ch(c) if self.shift => c.to_ascii_uppercase(),
+            K::Space | K::Ch(_) => {
+                let ch = match k {
+                    K::Ch(c) if self.shift => upper_ch(c),
                     K::Ch(c) => c,
-                    _ => b' ',
+                    _ => ' ',
                 };
-                self.typed[self.n_typed] = c;
-                self.n_typed += 1;
-                // capital after the end of a sentence
-                self.shift = c == b' ' && self.n_typed >= 2 && matches!(self.typed[self.n_typed - 2], b'.' | b'?' | b'!');
+                let mut b = [0u8; 4];
+                let bytes = ch.encode_utf8(&mut b).as_bytes();
+                if self.n_typed + bytes.len() <= TYPED_MAX {
+                    self.typed[self.n_typed..self.n_typed + bytes.len()].copy_from_slice(bytes);
+                    self.n_typed += bytes.len();
+                    // capital after the end of a sentence
+                    self.shift = ch == ' ' && self.n_typed >= 2 && matches!(self.typed[self.n_typed - 2], b'.' | b'?' | b'!');
+                }
             }
             _ => {}
         }
@@ -2287,7 +2318,7 @@ impl Ui {
                     Key::Ch(c) => {
                         // already in its case
                         self.shift = false;
-                        self.type_key(K::Ch(c));
+                        self.type_key(K::Ch(c as char));
                     }
                 }
                 self.dial.shift = self.shift;
