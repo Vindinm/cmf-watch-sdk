@@ -18,7 +18,7 @@ mod app {
     const MAGIC: &[u8; 4] = b"FX01";
     const DEFAULT_SAVED: u32 = 535_600;
     const DEFAULT_GOAL: u32 = 1_600_000;
-    const ANIM_MS: u32 = 60;
+    const ANIM_MS: u32 = 65;
 
     const W: u16 = 0xFFFF;
     const SOFT: u16 = rgb565(0xC8, 0xC8, 0xC8);
@@ -30,19 +30,24 @@ mod app {
     const GREEN: Rgb = Rgb(0x25, 0xD3, 0x66);
     const AMBER: Rgb = Rgb(0xF5, 0xB8, 0x18);
 
-    // Палитра 3D-стенда и чёрной FX37s
-    const STAND_RING: Rgb = Rgb(0x2A, 0x2E, 0x38);
-    const CAR_DARK: Rgb = Rgb(0x18, 0x1A, 0x20);
-    const CAR_BODY: Rgb = Rgb(0x52, 0x58, 0x66);
-    const CAR_CHROME: Rgb = Rgb(0xC8, 0xD0, 0xDC);
-    const CAR_RIM: Rgb = Rgb(0xB8, 0xC0, 0xCC);
-    const CAR_XENON: Rgb = Rgb(0xD8, 0xF0, 0xFF);
-    const CAR_TAIL: Rgb = Rgb(0xF0, 0x20, 0x28);
+    // Палитра чёрной FX37s (графитовый металлик + хром + оптика)
+    const STAND_RING: Rgb = Rgb(0x26, 0x2A, 0x34);
+    const BODY_DARK: Rgb = Rgb(0x16, 0x18, 0x1E);
+    const BODY_MID: Rgb = Rgb(0x26, 0x2A, 0x34);
+    const BODY_TOP: Rgb = Rgb(0x38, 0x3E, 0x4C);
+    const GLASS_COL: Rgb = Rgb(0x0D, 0x12, 0x1A);
+    const CHROME: Rgb = Rgb(0xB8, 0xC2, 0xD0);
+    const RAIL_COL: Rgb = Rgb(0xD0, 0xD8, 0xE2);
+    const GRILLE_COL: Rgb = Rgb(0x10, 0x12, 0x16);
+    const TIRE_COL: Rgb = Rgb(0x12, 0x13, 0x17);
+    const RIM_COL: Rgb = Rgb(0xC2, 0xCA, 0xD6);
+    const XENON: Rgb = Rgb(0xE0, 0xF4, 0xFF);
+    const FOG_COL: Rgb = Rgb(0xFF, 0xEC, 0xB8);
+    const TAIL_COL: Rgb = Rgb(0xEE, 0x1E, 0x28);
 
     const PRESETS: [u32; 4] = [1_000, 5_000, 10_000, 50_000];
     const PRESET_LABELS: [&str; 4] = ["1к", "5к", "10к", "50к"];
 
-    // Таблица синуса на четверть круга (0..64 -> 0..1024)
     const SIN64: [i32; 65] = [
         0, 25, 50, 75, 100, 125, 150, 175, 200, 224, 249, 273, 297, 321, 345, 368,
         392, 415, 438, 460, 483, 505, 527, 548, 569, 590, 610, 630, 650, 669, 688, 706,
@@ -134,117 +139,254 @@ mod app {
         }
     }
 
-    /// Проекция 3D-точки (x: длина, y: высота, z: ширина) на экран с поворотом вокруг Y.
+    /// Заливка треугольника горизонтальными сканлайнами (целочисленная, без FPU).
+    fn fill_tri(s: &mut Dot, mut a: (i32, i32), mut b: (i32, i32), mut c: (i32, i32), col: u16) {
+        if a.1 > b.1 { core::mem::swap(&mut a, &mut b); }
+        if b.1 > c.1 { core::mem::swap(&mut b, &mut c); }
+        if a.1 > b.1 { core::mem::swap(&mut a, &mut b); }
+        let total_h = c.1 - a.1;
+        if total_h <= 0 {
+            return;
+        }
+        for y in a.1..=c.1 {
+            let second = y > b.1 || b.1 == a.1;
+            let seg_h = if second { c.1 - b.1 } else { b.1 - a.1 };
+            if seg_h <= 0 {
+                continue;
+            }
+            let x_ac = a.0 + (c.0 - a.0) * (y - a.1) / total_h;
+            let x_ab = if second {
+                b.0 + (c.0 - b.0) * (y - b.1) / seg_h
+            } else {
+                a.0 + (b.0 - a.0) * (y - a.1) / seg_h
+            };
+            let (x0, x1) = if x_ac < x_ab { (x_ac, x_ab) } else { (x_ab, x_ac) };
+            Surface::rect(s, x0, y, (x1 - x0 + 1).max(1), 1, col);
+        }
+    }
+
+    fn fill_quad(s: &mut Dot, p0: (i32, i32), p1: (i32, i32), p2: (i32, i32), p3: (i32, i32), col: u16) {
+        fill_tri(s, p0, p1, p2, col);
+        fill_tri(s, p0, p2, p3, col);
+    }
+
     #[inline]
-    fn proj(x: i32, y: i32, z: i32, s: i32, c: i32, cx: i32, base_y: i32) -> (i32, i32, i32) {
-        let rx = (x * c - z * s) >> 10;
-        let rz = (x * s + z * c) >> 10;
+    fn proj(x: i32, y: i32, z: i32, sa: i32, ca: i32, cx: i32, base_y: i32) -> (i32, i32, i32) {
+        let rx = (x * ca - z * sa) >> 10;
+        let rz = (x * sa + z * ca) >> 10;
         let sx = cx + rx;
-        let sy = base_y - y + ((rz * 270) >> 10);
+        let sy = base_y - y + ((rz * 250) >> 10);
         (sx, sy, rz)
     }
 
-    fn draw_wheel(s: &mut Dot, sx: i32, sy: i32) {
-        disc(s, sx, sy, 11, CAR_DARK, BLACK);
-        ring(s, sx, sy, 5, 8, CAR_RIM, CAR_DARK);
-        disc(s, sx, sy, 2, CAR_CHROME, CAR_DARK);
+    fn shade(base: Rgb, boost: i32) -> u16 {
+        let r = (base.0 as i32 + boost).clamp(0, 255) as u8;
+        let g = (base.1 as i32 + boost).clamp(0, 255) as u8;
+        let b = (base.2 as i32 + boost).clamp(0, 255) as u8;
+        rgb565(r, g, b)
     }
 
-    /// Вращающаяся 3D Infiniti FX37s на подиуме.
+    #[derive(Clone, Copy)]
+    enum Prim {
+        Quad { p: [(i32, i32); 4], col: u16, edge: Option<Rgb>, z: i32 },
+        Wheel { x: i32, y: i32, z: i32 },
+        Line { a: (i32, i32), b: (i32, i32), col: Rgb, w: i32, z: i32 },
+    }
+
+    impl Prim {
+        fn z(&self) -> i32 {
+            match *self {
+                Prim::Quad { z, .. } | Prim::Wheel { z, .. } | Prim::Line { z, .. } => z,
+            }
+        }
+    }
+
+    /// Сплошная 3D Infiniti FX37s на вращающемся стенде.
     fn draw_turntable_fx37s(s: &mut Dot, cx: i32, base_y: i32, angle: u8, accent: Rgb) {
         let sa = sin_fp(angle);
         let ca = cos_fp(angle);
 
-        // 1. Крутящийся подиум (эллипс из 16 сегментов + 4 метки вращения)
-        let r_stand = 76;
+        // 1. Вращающийся подиум (эллипс + 4 акцентные метки)
+        let r_stand = 82;
         let mut prev = proj(r_stand, 0, 0, sa, ca, cx, base_y);
-        for i in 1..=16u8 {
-            let a = i.wrapping_mul(16);
+        for i in 1..=20u8 {
+            let a = (i as u32 * 256 / 20) as u8;
             let px = (r_stand * cos_fp(a)) >> 10;
             let pz = (r_stand * sin_fp(a)) >> 10;
             let cur = proj(px, 0, pz, sa, ca, cx, base_y);
-            let col = if i % 4 == 0 { accent } else { STAND_RING };
+            let col = if i % 5 == 0 { accent } else { STAND_RING };
             line(s, prev.0, prev.1, cur.0, cur.1, 2, col, BLACK);
             prev = cur;
         }
 
-        // Координаты 4 колёс
-        let wheels_3d = [
-            (-40, 11, -26),
-            (-40, 11, 26),
-            (40, 11, -26),
-            (40, 11, 26),
+        let mut prims: [Prim; 96] = [Prim::Wheel { x: 0, y: 0, z: 0 }; 96];
+        let mut n = 0usize;
+
+        let mut push_quad = |a: (i32, i32, i32), b: (i32, i32, i32), c: (i32, i32, i32), d: (i32, i32, i32), col: u16, edge: Option<Rgb>, z_bias: i32| {
+            if n < prims.len() {
+                let z = (a.2 + b.2 + c.2 + d.2) / 4 + z_bias;
+                prims[n] = Prim::Quad { p: [(a.0, a.1), (b.0, b.1), (c.0, c.1), (d.0, d.1)], col, edge, z };
+                n += 1;
+            }
+        };
+
+        let mut push_line = |a: (i32, i32, i32), b: (i32, i32, i32), col: Rgb, w: i32, z_bias: i32| {
+            if n < prims.len() {
+                let z = (a.2 + b.2) / 2 + z_bias;
+                prims[n] = Prim::Line { a: (a.0, a.1), b: (b.0, b.1), col, w, z };
+                n += 1;
+            }
+        };
+
+        // 2. Нижний корпус FX37s (6 сечений от кормы к носу: x, y_low, w_low, y_mid, w_mid)
+        const BODY: [(i32, i32, i32, i32, i32); 6] = [
+            (-68, 13, 24, 27, 26), // задний бампер
+            (-58, 10, 29, 30, 31), // задние фонари / крыло
+            (-26, 10, 31, 31, 32), // задняя дверь / мощные арки
+            (18,  10, 31, 31, 32), // передняя дверь / стойка
+            (54,  11, 29, 28, 30), // передние крылья / фары
+            (72,  12, 23, 24, 24), // нос / решётка
         ];
-        let mut wheels = [(0, 0, 0); 4];
-        for (i, &(wx, wy, wz)) in wheels_3d.iter().enumerate() {
-            wheels[i] = proj(wx, wy, wz, sa, ca, cx, base_y);
+
+        let mut bl = [(0, 0, 0); 6];
+        let mut br = [(0, 0, 0); 6];
+        let mut ml = [(0, 0, 0); 6];
+        let mut mr = [(0, 0, 0); 6];
+        for i in 0..6 {
+            let (x, yl, wl, ym, wm) = BODY[i];
+            bl[i] = proj(x, yl, -wl, sa, ca, cx, base_y);
+            br[i] = proj(x, yl,  wl, sa, ca, cx, base_y);
+            ml[i] = proj(x, ym, -wm, sa, ca, cx, base_y);
+            mr[i] = proj(x, ym,  wm, sa, ca, cx, base_y);
         }
 
-        // Дальние колёса (рисуем до кузова)
-        for &(sx, sy, rz) in &wheels {
-            if rz < 0 {
-                draw_wheel(s, sx, sy);
+        // Боковины кузова (левая и правая) + капот / верхняя кромка
+        for i in 0..5 {
+            let side_l = shade(BODY_MID, (ml[i].2 + ml[i + 1].2) / 8);
+            let side_r = shade(BODY_MID, (mr[i].2 + mr[i + 1].2) / 8);
+            push_quad(bl[i], bl[i + 1], ml[i + 1], ml[i], side_l, None, 0);
+            push_quad(br[i], br[i + 1], mr[i + 1], mr[i], side_r, None, 0);
+            // Верхняя плоскость (капот и плечевая линия)
+            let top_c = shade(BODY_TOP, if i >= 3 { 12 } else { 4 });
+            push_quad(ml[i], ml[i + 1], mr[i + 1], mr[i], top_c, None, 1);
+        }
+        // Задняя и передняя панели
+        push_quad(bl[0], br[0], mr[0], ml[0], shade(BODY_DARK, 8), None, 0);
+        push_quad(bl[5], br[5], mr[5], ml[5], shade(BODY_DARK, 12), None, 0);
+
+        // 3. Купеобразная кабина FX37s (смещена назад, длинный капот спереди)
+        // [0] низ заднего стекла, [1] задний край крыши, [2] пик крыши, [3] верх лобового, [4] низ лобового
+        const CAB: [(i32, i32, i32); 5] = [
+            (-56, 30, 27),
+            (-34, 44, 21),
+            (-10, 46, 21),
+            (12,  44, 21),
+            (30,  31, 27),
+        ];
+        let mut cl = [(0, 0, 0); 5];
+        let mut cr = [(0, 0, 0); 5];
+        for i in 0..5 {
+            let (x, y, w) = CAB[i];
+            cl[i] = proj(x, y, -w, sa, ca, cx, base_y);
+            cr[i] = proj(x, y,  w, sa, ca, cx, base_y);
+        }
+
+        // Лобовое стекло, крыша, заднее стекло
+        push_quad(cl[3], cl[4], cr[4], cr[3], shade(GLASS_COL, 10), Some(CHROME), 3);
+        push_quad(cl[1], cl[2], cr[2], cr[1], shade(BODY_TOP, 16), None, 3);
+        push_quad(cl[2], cl[3], cr[3], cr[2], shade(BODY_TOP, 18), None, 3);
+        push_quad(cl[0], cl[1], cr[1], cr[0], shade(GLASS_COL, 6), Some(CHROME), 3);
+
+        // Боковые стёкла (фирменная дуга FX37s с хромированной окантовкой)
+        let mid_l = proj(-10, 31, -29, sa, ca, cx, base_y);
+        let mid_r = proj(-10, 31,  29, sa, ca, cx, base_y);
+        push_quad(cl[0], mid_l, cl[2], cl[1], shade(GLASS_COL, 8), Some(CHROME), 2);
+        push_quad(mid_l, cl[4], cl[3], cl[2], shade(GLASS_COL, 12), Some(CHROME), 2);
+        push_quad(cr[0], mid_r, cr[2], cr[1], shade(GLASS_COL, 8), Some(CHROME), 2);
+        push_quad(mid_r, cr[4], cr[3], cr[2], shade(GLASS_COL, 12), Some(CHROME), 2);
+
+        // Серебристые рейлинги на крыше (как на фото)
+        for sign in [-1, 1] {
+            let r0 = proj(-34, 46, sign * 19, sa, ca, cx, base_y);
+            let r1 = proj(-10, 48, sign * 19, sa, ca, cx, base_y);
+            let r2 = proj(10,  46, sign * 19, sa, ca, cx, base_y);
+            push_line(r0, r1, RAIL_COL, 2, 6);
+            push_line(r1, r2, RAIL_COL, 2, 6);
+        }
+
+        // 4. Фирменная решётка радиатора Infiniti + эмблема + фары + ПТФ
+        let gl0 = proj(73, 15, -14, sa, ca, cx, base_y);
+        let gr0 = proj(73, 15,  14, sa, ca, cx, base_y);
+        let gr1 = proj(73, 23,  15, sa, ca, cx, base_y);
+        let gl1 = proj(73, 23, -15, sa, ca, cx, base_y);
+        push_quad(gl0, gr0, gr1, gl1, GRILLE_COL.rgb565(), Some(CHROME), 5);
+        // Хромированная полоса и эмблема в центре решётки
+        let em_l = proj(74, 19, -5, sa, ca, cx, base_y);
+        let em_r = proj(74, 19,  5, sa, ca, cx, base_y);
+        push_line(em_l, em_r, WHITE, 2, 7);
+
+        // Хищные ксеноновые фары (заходят на крылья) + ПТФ
+        for sign in [-1, 1] {
+            let hl_in = proj(71, 22, sign * 16, sa, ca, cx, base_y);
+            let hl_out = proj(58, 25, sign * 29, sa, ca, cx, base_y);
+            push_line(hl_in, hl_out, XENON, 4, 6);
+            let fog = proj(72, 14, sign * 20, sa, ca, cx, base_y);
+            push_line(fog, (fog.0 + 1, fog.1, fog.2), FOG_COL, 3, 6);
+            // Боковая «жабра» на переднем крыле
+            let g0 = proj(30, 17, sign * 33, sa, ca, cx, base_y);
+            let g1 = proj(30, 24, sign * 33, sa, ca, cx, base_y);
+            push_line(g0, g1, CHROME, 2, 4);
+        }
+
+        // 5. Задние красные LED-фонари (огибают углы кормы, как на фото)
+        for sign in [-1, 1] {
+            let tl_in = proj(-68, 25, sign * 12, sa, ca, cx, base_y);
+            let tl_out = proj(-60, 27, sign * 30, sa, ca, cx, base_y);
+            push_line(tl_in, tl_out, TAIL_COL, 4, 6);
+        }
+        // Хромированная планка багажника
+        let tr_l = proj(-69, 23, -10, sa, ca, cx, base_y);
+        let tr_r = proj(-69, 23,  10, sa, ca, cx, base_y);
+        push_line(tr_l, tr_r, CHROME, 2, 6);
+
+        // 6. Четыре 21" колеса
+        for &(wx, wy, wz) in &[(-42, 12, -30), (-42, 12, 30), (42, 12, -30), (42, 12, 30)] {
+            if n < prims.len() {
+                let p = proj(wx, wy, wz, sa, ca, cx, base_y);
+                prims[n] = Prim::Wheel { x: p.0, y: p.1, z: p.2 + 4 };
+                n += 1;
             }
         }
 
-        // 2. Каркас кузова FX37s (левая и правая стороны)
-        // [0] задний низ, [1] задний фонарь, [2] задняя крыша, [3] передняя крыша,
-        // [4] основание лобового, [5] край капота/фара, [6] передний бампер низ
-        const PROF: [(i32, i32, i32); 7] = [
-            (-64, 11, 25),
-            (-62, 26, 26),
-            (-32, 42, 20),
-            (8, 43, 20),
-            (30, 28, 26),
-            (64, 24, 24),
-            (66, 11, 23),
-        ];
-
-        let mut left = [(0, 0, 0); 7];
-        let mut right = [(0, 0, 0); 7];
-        for i in 0..7 {
-            let (x, y, w) = PROF[i];
-            left[i] = proj(x, y, -w, sa, ca, cx, base_y);
-            right[i] = proj(x, y, w, sa, ca, cx, base_y);
+        // Сортировка по глубине (дальние -> ближние)
+        for i in 1..n {
+            let mut j = i;
+            while j > 0 && prims[j].z() < prims[j - 1].z() {
+                prims.swap(j, j - 1);
+                j -= 1;
+            }
         }
 
-        // Поперечные линии (бамперы, капот, лобовое, крыша, багажник)
-        for i in 0..7 {
-            let col = if i == 2 || i == 3 { CAR_CHROME } else { CAR_BODY };
-            line(s, left[i].0, left[i].1, right[i].0, right[i].1, 2, col, BLACK);
-        }
-
-        // Боковые контуры (левый и правый борт)
-        for side in [&left, &right] {
-            // Нижний порог
-            line(s, side[0].0, side[0].1, side[6].0, side[6].1, 2, CAR_BODY, BLACK);
-            // Подоконная линия (от заднего фонаря до передней фары)
-            line(s, side[1].0, side[1].1, side[4].0, side[4].1, 2, CAR_CHROME, BLACK);
-            line(s, side[4].0, side[4].1, side[5].0, side[5].1, 2, CAR_BODY, BLACK);
-            // Задняя часть и передняя часть
-            line(s, side[0].0, side[0].1, side[1].0, side[1].1, 2, CAR_BODY, BLACK);
-            line(s, side[5].0, side[5].1, side[6].0, side[6].1, 2, CAR_BODY, BLACK);
-            // Купеобразная крыша (хром)
-            line(s, side[1].0, side[1].1, side[2].0, side[2].1, 2, CAR_CHROME, BLACK);
-            line(s, side[2].0, side[2].1, side[3].0, side[3].1, 2, CAR_CHROME, BLACK);
-            line(s, side[3].0, side[3].1, side[4].0, side[4].1, 2, CAR_CHROME, BLACK);
-        }
-
-        // 3. Ксеноновые фары спереди и красные фонари сзади
-        let fl_in = proj(63, 23, -14, sa, ca, cx, base_y);
-        let fr_in = proj(63, 23, 14, sa, ca, cx, base_y);
-        line(s, left[5].0, left[5].1, fl_in.0, fl_in.1, 3, CAR_XENON, BLACK);
-        line(s, right[5].0, right[5].1, fr_in.0, fr_in.1, 3, CAR_XENON, BLACK);
-
-        let rl_in = proj(-61, 25, -14, sa, ca, cx, base_y);
-        let rr_in = proj(-61, 25, 14, sa, ca, cx, base_y);
-        line(s, left[1].0, left[1].1, rl_in.0, rl_in.1, 3, CAR_TAIL, BLACK);
-        line(s, right[1].0, right[1].1, rr_in.0, rr_in.1, 3, CAR_TAIL, BLACK);
-
-        // Ближние колёса (поверх кузова)
-        for &(sx, sy, rz) in &wheels {
-            if rz >= 0 {
-                draw_wheel(s, sx, sy);
+        // Отрисовка всех примитивов
+        for p in &prims[..n] {
+            match *p {
+                Prim::Quad { p: q, col, edge, .. } => {
+                    fill_quad(s, q[0], q[1], q[2], q[3], col);
+                    if let Some(ec) = edge {
+                        line(s, q[0].0, q[0].1, q[1].0, q[1].1, 1, ec, BLACK);
+                        line(s, q[1].0, q[1].1, q[2].0, q[2].1, 1, ec, BLACK);
+                        line(s, q[2].0, q[2].1, q[3].0, q[3].1, 1, ec, BLACK);
+                        line(s, q[3].0, q[3].1, q[0].0, q[0].1, 1, ec, BLACK);
+                    }
+                }
+                Prim::Line { a, b, col, w, .. } => {
+                    line(s, a.0, a.1, b.0, b.1, w, col, BLACK);
+                }
+                Prim::Wheel { x, y, .. } => {
+                    disc(s, x, y, 12, TIRE_COL, BLACK);
+                    ring(s, x, y, 5, 9, RIM_COL, TIRE_COL);
+                    disc(s, x, y, 3, CHROME, TIRE_COL);
+                }
             }
         }
     }
@@ -274,7 +416,7 @@ mod app {
             } else {
                 (DEFAULT_SAVED, DEFAULT_GOAL)
             };
-            Self { saved, goal, delta: 5_000, angle: 28, screen: Screen::Main }
+            Self { saved, goal, delta: 5_000, angle: 30, screen: Screen::Main }
         }
 
         fn save(&self, api: &Api) {
@@ -305,10 +447,10 @@ mod app {
             api.show();
         }
 
-        /// Быстрая перерисовка только области со стендом (без кольца прогресса).
+        /// Быстрая перерисовка только области со стендом.
         fn draw_car_frame(&self, api: &'static Api) {
             let mut s = Dot(api);
-            Surface::rect(&mut s, C - 96, 82, 192, 92, 0);
+            Surface::rect(&mut s, C - 96, 80, 192, 96, 0);
             draw_turntable_fx37s(&mut s, C, 146, self.angle, self.accent());
             api.show();
         }
@@ -349,7 +491,6 @@ mod app {
             }
             centre(s, C, 264, rem.as_str(), GREY);
 
-            // Кнопки - и +
             let (lx, rx, by) = (C - 64, C + 64, 342);
             disc(s, lx, by, 32, CARD, BLACK);
             Surface::rect(s, lx - 12, by - 2, 24, 4, W);
