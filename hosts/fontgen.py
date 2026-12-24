@@ -11,7 +11,12 @@ import argparse, pathlib
 from PIL import Image, ImageDraw, ImageFont
 
 OUT = pathlib.Path(__file__).resolve().parents[1] / "sdk/cmf-wp2-ui/src/inter.rs"
-CHARS = "".join(sorted(set([chr(c) for c in range(0x20, 0x7F)] + [chr(c) for c in range(0xA0, 0x100)] + ["’", "“", "”", "…", "•"])))
+CHARS = "".join(sorted(set(
+    [chr(c) for c in range(0x20, 0x7F)]
+    + [chr(c) for c in range(0xA0, 0x100)]
+    + [chr(c) for c in range(0x0410, 0x0450)]
+    + ["Ё", "ё", "№", "—", "–", "’", "“", "”", "…", "•"]
+)))
 # the cap top sits this many px below the y the caller gives (the old 16-px cells put caps at y + 2)
 CAP_AT = 2
 
@@ -52,7 +57,10 @@ def main():
     p.add_argument("--weight", default="Medium")
     a = p.parse_args()
     f = ImageFont.truetype(a.ttf, a.size)
-    f.set_variation_by_name(a.weight)
+    try:
+        f.set_variation_by_name(a.weight)
+    except OSError:
+        pass
     cap_top = f.getbbox("H")[1]
     top = cap_top - CAP_AT  # font-image row that lands on the caller's y
     data, offs, advs, total = bytearray(), [0], [], 0
