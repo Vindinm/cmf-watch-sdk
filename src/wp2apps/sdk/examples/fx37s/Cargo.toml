@@ -1,8 +1,0 @@
-[package]
-name = "fx37s"
-version = "0.1.0"
-edition = "2021"
-
-[dependencies]
-cmf-wp2-app = { path = "../../cmf-wp2-app" }
-cmf-wp2-ui = { path = "../../cmf-wp2-ui" }
